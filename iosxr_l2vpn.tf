@@ -156,3 +156,101 @@ resource "iosxr_l2vpn_pw_class" "l2vpn_pw_class" {
     iosxr_l2vpn.l2vpn
   ]
 }
+
+##### L2VPN Xconnect Group #####
+
+locals {
+  l2vpn_xc_p2p_defaults = try(local.defaults.iosxr.devices.configuration.l2vpn.xconnect_groups.p2ps, {})
+
+  l2vpn_xconnect_group = flatten([
+    for device in local.devices : [
+      for group in try(local.device_config[device.name].l2vpn.xconnect_groups, []) : {
+        key         = format("%s/%s", device.name, group.name)
+        device_name = device.name
+        group_name  = group.name
+        p2ps = try(length(group.p2ps) == 0, true) ? null : [for p2p in group.p2ps : {
+          p2p_xconnect_name     = p2p.name
+          description           = try(p2p.description, local.l2vpn_xc_p2p_defaults.description, null)
+          interworking_ethernet = try(p2p.interworking, local.l2vpn_xc_p2p_defaults.interworking, null) == "ethernet" ? true : null
+          interworking_ipv4     = try(p2p.interworking, local.l2vpn_xc_p2p_defaults.interworking, null) == "ipv4" ? true : null
+          interfaces = try(length(p2p.interfaces) == 0, true) ? null : [for interface in p2p.interfaces : {
+            interface_name = interface.name
+          }]
+          backup_interfaces = try(length(p2p.backup_interfaces) == 0, true) ? null : [for interface in p2p.backup_interfaces : {
+            interface_name = interface.name
+          }]
+          ipv4_neighbors = try(length(p2p.ipv4_neighbors) == 0, true) ? null : [for neighbor in p2p.ipv4_neighbors : {
+            address                  = neighbor.address
+            pw_id                    = neighbor.pw_id
+            pw_class                 = try(neighbor.pw_class, local.l2vpn_xc_p2p_defaults.ipv4_neighbors.pw_class, null)
+            bandwidth                = try(neighbor.bandwidth, local.l2vpn_xc_p2p_defaults.ipv4_neighbors.bandwidth, null)
+            mpls_static_label_local  = try(neighbor.mpls_static_label_local, null)
+            mpls_static_label_remote = try(neighbor.mpls_static_label_remote, null)
+            tag_impose_vlan          = try(neighbor.tag_impose_vlan, null)
+            backup_neighbors = try(length(neighbor.backup_neighbors) == 0, true) ? null : [for backup in neighbor.backup_neighbors : {
+              address                  = backup.address
+              pw_id                    = backup.pw_id
+              pw_class                 = try(backup.pw_class, local.l2vpn_xc_p2p_defaults.ipv4_neighbors.backup_neighbors.pw_class, null)
+              mpls_static_label_local  = try(backup.mpls_static_label_local, null)
+              mpls_static_label_remote = try(backup.mpls_static_label_remote, null)
+            }]
+          }]
+          ipv6_neighbors = try(length(p2p.ipv6_neighbors) == 0, true) ? null : [for neighbor in p2p.ipv6_neighbors : {
+            address                  = neighbor.address
+            pw_id                    = neighbor.pw_id
+            pw_class                 = try(neighbor.pw_class, local.l2vpn_xc_p2p_defaults.ipv6_neighbors.pw_class, null)
+            source_ipv6_address      = try(neighbor.source_ipv6_address, local.l2vpn_xc_p2p_defaults.ipv6_neighbors.source_ipv6_address, null)
+            mpls_static_label_local  = try(neighbor.mpls_static_label_local, null)
+            mpls_static_label_remote = try(neighbor.mpls_static_label_remote, null)
+            tag_impose_vlan          = try(neighbor.tag_impose_vlan, null)
+            backup_neighbors = try(length(neighbor.backup_neighbors) == 0, true) ? null : [for backup in neighbor.backup_neighbors : {
+              address                  = backup.address
+              pw_id                    = backup.pw_id
+              pw_class                 = try(backup.pw_class, local.l2vpn_xc_p2p_defaults.ipv6_neighbors.backup_neighbors.pw_class, null)
+              mpls_static_label_local  = try(backup.mpls_static_label_local, null)
+              mpls_static_label_remote = try(backup.mpls_static_label_remote, null)
+            }]
+          }]
+          evpn_target_neighbors = try(length(p2p.evpn_target_neighbors) == 0, true) ? null : [for neighbor in p2p.evpn_target_neighbors : {
+            vpn_id       = neighbor.vpn_id
+            remote_ac_id = neighbor.remote_ac_id
+            source       = neighbor.source
+            pw_class     = try(neighbor.pw_class, null)
+          }]
+          evpn_service_neighbors = try(length(p2p.evpn_service_neighbors) == 0, true) ? null : [for neighbor in p2p.evpn_service_neighbors : {
+            vpn_id     = neighbor.vpn_id
+            service_id = neighbor.service_id
+            pw_class   = try(neighbor.pw_class, null)
+          }]
+          evpn_target_neighbors_segment_routing = try(length(p2p.evpn_target_neighbors_segment_routing) == 0, true) ? null : [for neighbor in p2p.evpn_target_neighbors_segment_routing : {
+            vpn_id                       = neighbor.vpn_id
+            remote_ac_id                 = neighbor.remote_ac_id
+            source                       = neighbor.source
+            segment_routing_srv6_locator = try(neighbor.srv6_locator, null)
+          }]
+          evpn_service_neighbors_segment_routing = try(length(p2p.evpn_service_neighbors_segment_routing) == 0, true) ? null : [for neighbor in p2p.evpn_service_neighbors_segment_routing : {
+            vpn_id                       = neighbor.vpn_id
+            service_id                   = neighbor.service_id
+            segment_routing_srv6_locator = try(neighbor.srv6_locator, null)
+          }]
+        }]
+      }
+    ]
+  ])
+}
+
+resource "iosxr_l2vpn_xconnect_group" "l2vpn_xconnect_group" {
+  for_each   = { for group in local.l2vpn_xconnect_group : group.key => group }
+  device     = each.value.device_name
+  group_name = each.value.group_name
+  p2ps       = each.value.p2ps
+
+  depends_on = [
+    iosxr_l2vpn.l2vpn,
+    iosxr_l2vpn_pw_class.l2vpn_pw_class,
+    iosxr_interface_ethernet.ethernet,
+    iosxr_interface_ethernet_subinterface.ethernet_subinterface,
+    iosxr_interface_bundle_ether.bundle_ether,
+    iosxr_interface_bundle_ether_subinterface.bundle_ether_subinterface,
+  ]
+}
